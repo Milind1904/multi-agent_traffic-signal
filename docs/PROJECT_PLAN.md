@@ -226,3 +226,63 @@ Total realistic timeline: ~10–14 weeks part-time.
   substantially but remains the weakest of the four -- expected, since
   it is the only one with zero inter-agent communication, which is
   exactly the gap Phase 3's method is meant to close further.
+
+- **2026-12-07 (Phase 3, fairness-term experiment -- reverted):** Phase
+  3's demand-gated model showed a real, consistent trade-off across 3
+  seeds on `incident_day`: the gate wins avg travel time in all 3 seeds
+  (~163s vs ~169s) but loses fairness variance and closure-adjacent-queue
+  in 2 of 3 seeds vs. the ungated baseline. Hypothesis: an explicit
+  fairness term in the shared reward -- `fairness_penalty = FAIRNESS_COEF
+  * var(incoming queue loads)`, `FAIRNESS_COEF = 2.0`, subtracted equally
+  from every agent's reward alongside the existing pressure term -- would
+  close this gap without touching the gate mechanism itself (added
+  identically to both methods to keep the gate on/off ablation clean).
+  Retrained both graph-attention and demand-gated-gnn from scratch (150
+  episodes each) under the new reward.
+
+  Result: the fairness term **did not help, and net made both methods
+  worse** --
+
+  | Scenario | Metric | Pre-fairness-term | Post-fairness-term |
+  |---|---|---|---|
+  | normal_day, ungated | veh / travel / fairness | 844 / 117.4s / 0.05 | 845 / 118.2s / 0.08 |
+  | normal_day, gated | veh / travel / fairness | 822 / 117.2s / 0.04 | 745 / 120.3s / 0.10 |
+  | incident_day (3-seed avg), ungated | veh / travel / fairness / closure-queue | 1609 / 169.1s / 0.097 / 1.35 | 1629 / 170.1s / 0.863 / 2.59 |
+  | incident_day (3-seed avg), gated | veh / travel / fairness / closure-queue | 1606 / 163.2s / 0.127 / 1.76 | 1609 / 161.9s / 0.39 / 1.89 |
+
+  Fairness variance got *worse* for both methods in every scenario, not
+  better, and the gated model's normal-day throughput regressed
+  noticeably (822->745 vehicles, with teleport warnings in the SUMO log
+  indicating genuinely stuck vehicles, not just noisier queues). On
+  `incident_day` seed 123, the ungated model's closure-adjacent queue
+  spiked to 4.38 (vs 1.35 pre-fix) -- a training instability, not a
+  fairer policy.
+
+  Likely cause: the new reward magnitude (`fairness_penalty` scaled by
+  `FAIRNESS_COEF=2.0` times a cross-agent variance term) is large and
+  identical for every agent, which swamps each agent's local pressure
+  signal -- the only part of the reward that actually tells an agent
+  what *it* should do differently. This turns a well-shaped per-agent
+  credit-assignment signal into a noisy, loosely-correlated team
+  bonus/penalty, which is a known failure mode of naive global reward
+  shaping in CTDE settings: it doesn't `fix` fairness, it just adds
+  variance to training. A better next attempt would need either a much
+  smaller coefficient tuned by sweep, a per-agent (not global) shaping
+  term, or a potential-based shaping formulation that preserves the
+  optimal policy -- out of scope for now.
+
+  Decision: **reverted.** `FAIRNESS_COEF` stays defined in
+  `simulation/sumo_env.py` for future experimentation but is not used in
+  the headline results; the pre-fairness-term checkpoints (the same ones
+  reported in the Phase 2 table above, under
+  `training/logs/graph_attention_normal_day.pt` /
+  `demand_gated_gnn_normal_day.pt` restored from
+  `training/logs/before_fairness_term/`) are the canonical Phase 3
+  checkpoints going forward. The original gate-vs-no-gate trade-off
+  (faster but less fair under incidents) is kept as-is and promoted to
+  the Section 2.6 honest-failure-case writeup: it is a genuine,
+  explainable limitation of demand-aware attention gating -- the gate
+  correctly reallocates attention toward the more congested neighbor,
+  which plausibly comes at the cost of not evenly spreading relief when
+  multiple intersections compete for the same communication bandwidth
+  during a shared incident -- rather than a bug to patch away.

@@ -47,6 +47,12 @@ MAX_RED_S = 90  # hard cap: no direction may go unserved longer than this,
                 # for the starvation pathology observed in Phase 2's
                 # baselines (see docs/PROJECT_PLAN.md decision log)
 SWITCH_PENALTY = 1.0
+FAIRNESS_COEF = 0.0  # tried at 2.0 to shrink the demand-gate's
+                     # fairness/closure-queue trade-off (see decision
+                     # log, 2026-12-07); made both methods worse on
+                     # every metric instead, so reverted to off. Left
+                     # here, not deleted, in case a much smaller/
+                     # per-agent version is worth retrying later.
 
 
 def _is_yellow(state: str) -> bool:
@@ -305,13 +311,20 @@ class TrafficMARLEnv:
 
     def _rewards(self):
         halts = self._lane_halts()
-        rewards = {}
+        pressures = {}
+        incoming_loads = []
         for agent_id, sig in self.signals.items():
             incoming = sum(halts.get(l, 0) for l in sig.unique_in_lanes)
             outgoing = sum(halts.get(l, 0) for l in sig.unique_out_lanes)
-            pressure = -(incoming - outgoing)
-            penalty = SWITCH_PENALTY if sig.just_switched else 0.0
-            rewards[agent_id] = float(pressure) - penalty
+            pressures[agent_id] = -(incoming - outgoing)
+            incoming_loads.append(incoming)
+
+        fairness_penalty = FAIRNESS_COEF * float(np.var(incoming_loads)) if incoming_loads else 0.0
+
+        rewards = {}
+        for agent_id, sig in self.signals.items():
+            switch_penalty = SWITCH_PENALTY if sig.just_switched else 0.0
+            rewards[agent_id] = float(pressures[agent_id]) - switch_penalty - fairness_penalty
         return rewards
 
     def close(self):
