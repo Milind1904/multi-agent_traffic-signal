@@ -1,0 +1,161 @@
+# Multi-Agent Traffic Signal RL — Full Project Build Plan
+
+## 1. Overview
+
+**Title:** Cooperative Multi-Agent Reinforcement Learning for Adaptive
+Traffic Signal Control on Real Road Networks
+
+Train one RL agent per intersection to control signal timing. Neighboring
+agents share congestion information through a graph-attention
+communication layer. Prove it beats fixed-timer and non-communicating RL
+baselines on a real (not synthetic grid) road network, including under
+sudden incidents (road closures, demand surges). Ship with a live,
+interactive simulation dashboard.
+
+**Why this is a real contribution:** most published traffic-RL work
+(CoLight, PressLight, MPLight, IDQN, VDN/QMIX baselines) is tested on
+clean synthetic grids with static demand. This project tests on a real,
+irregular road network pulled from OpenStreetMap, under multiple demand
+regimes, with one precise, explainable mechanism: **demand-aware
+attention gating** — agents dynamically weight how much they "listen" to
+each neighbor based on that neighbor's current congestion pressure,
+rather than fixed/static attention weights.
+
+## 2. Core Technical Design
+
+### 2.1 Problem formulation (Multi-Agent RL)
+
+- **Agents:** one per intersection (signal controller).
+- **State (per agent):** queue length per incoming lane, current signal
+  phase, phase duration elapsed, aggregated state from neighboring agents
+  (via the communication layer).
+- **Action:** select next signal phase or extend/switch current phase —
+  discrete action space.
+- **Reward (per agent):** negative "pressure" (PressLight/MPLight-style):
+  `reward = -(sum of incoming queue lengths - sum of outgoing queue lengths)`,
+  plus a small penalty for excessive signal switching (anti-flicker).
+- **Training paradigm:** Centralized Training, Decentralized Execution
+  (CTDE) — agents share info during training, act independently at
+  inference using only local + neighbor-shared info.
+
+### 2.2 The novel mechanism: Demand-Aware Attention Gating
+
+Standard graph-attention communication (CoLight-style): each agent
+computes attention weights over its neighbors via a learned GAT layer,
+aggregating neighbor states weighted by those learned weights.
+
+**This project's addition:** modulate the attention weight between agent
+`i` and neighbor `j` by a real-time congestion-pressure signal:
+`gate_ij = sigmoid(queue_length_j - queue_length_i)` (or a learned
+function of this delta), multiplied into the attention score before
+softmax. When neighbor `j` is suddenly much more congested than `i`, `i`
+pays more attention to `j` right now, regardless of the "default" learned
+attention weight in calm conditions. Small, explainable, directly
+testable via ablation (gate vs. no gate, same architecture otherwise).
+
+### 2.3 Baselines
+
+1. Fixed-time control — Webster's formula.
+2. Independent PPO — zero communication.
+3. VDN or QMIX — CTDE, no explicit graph communication (cuttable if
+   time-constrained; note as future work).
+4. Graph-Attention Communication (CoLight-style) — static/standard
+   attention, no demand gating.
+5. **This project's method:** Demand-Aware Attention-Gated GNN —
+   baseline #4 + the gating mechanism from 2.2.
+
+### 2.4 Evaluation metrics
+
+- Average travel time (per vehicle, network-wide)
+- Average queue length (per intersection, averaged)
+- Throughput (vehicles completing trips per time unit)
+- Fairness — variance of average wait time across intersections
+- Robustness — performance drop on an unseen demand pattern (trained on
+  "normal day," tested on "incident day" with a road closure/demand
+  spike not seen during training)
+
+### 2.5 Ablations
+
+- With vs. without demand-aware gating
+- 1-hop vs. 2-hop neighbor communication range
+- In-distribution vs. out-of-distribution/surge demand (generalization
+  gap)
+
+### 2.6 Honest failure-case analysis
+
+Deliberately find and document at least one scenario where the method
+underperforms (e.g. two simultaneous surges on adjacent corridors causing
+gridlock) and explain the likely cause.
+
+## 3. System Architecture
+
+```
+Frontend (React) — live map, method toggle, incident injector, metrics
+dashboard, attention-weight overlay, login/roles
+        │ WebSocket (live sim state) / REST (control, auth)
+Backend API (FastAPI) — serves checkpoints, steps SUMO via TraCI,
+streams state, auth (JWT), run history (PostgreSQL)
+        │
+Simulation Layer (SUMO + TraCI) — real road network (OSM), demand
+generator
+        │
+Training Layer (offline) — PyTorch + PyTorch Geometric, PPO/CTDE loop,
+W&B tracking
+```
+
+## 4. Tech stack
+
+- **Simulation:** SUMO, TraCI, OSMnx + netconvert
+- **RL/ML:** PyTorch, PyTorch Geometric, Stable-Baselines3 or custom PPO,
+  Weights & Biases
+- **Backend:** FastAPI, PostgreSQL, JWT auth, WebSockets
+- **Frontend:** React/Next.js, deck.gl or Leaflet, Recharts/D3, Tailwind
+- **Infra:** Docker Compose, GitHub Actions, Render/Railway + Vercel
+
+## 5. Phased build plan
+
+- **Phase 0 — Setup:** install tooling, extract a real district's road
+  network from OSM, validate with a dummy fixed-time controller. ✅ done.
+- **Phase 1 — Environment & demand:** Gym-style `sumo_env.py` wrapper,
+  "normal day" + "incident day" demand regimes, fixed-time baseline
+  sanity check.
+- **Phase 2 — Baselines:** Independent PPO, VDN/QMIX, Graph-Attention
+  (CoLight-style). Train/tune on normal-day demand, log to W&B.
+- **Phase 3 — This project's contribution:** demand-aware attention
+  gating on top of the graph-attention baseline, trained under identical
+  conditions.
+- **Phase 4 — Evaluation & ablations:** all 5 methods × both demand
+  regimes × all 5 metrics; ablation set; failure-case write-up.
+- **Phase 5 — Backend:** FastAPI service, checkpoint loading, live
+  TraCI streaming via WebSocket, auth + Postgres, REST control endpoints.
+- **Phase 6 — Frontend:** live map, method toggle, incident injector,
+  metrics dashboard, attention overlay, roles/login, scenario history.
+  (Scope note: build a clean, intentional version first; invest in
+  "polished product" level visual/UX work only after Phases 0–4 are
+  solid — see decision below.)
+- **Phase 7 — Polish & write-up:** demo video, paper-style README,
+  2-minute and 10-minute interview pitches.
+
+Total realistic timeline: ~10–14 weeks part-time.
+
+## 6. Risks & simplifications
+
+- SUMO/TraCI complexity: prototype on SUMO's example networks first if
+  real-network import is painful, then port.
+- Training time: start with a smaller sub-network (10–15 intersections)
+  before scaling; the current Indiranagar extract (18 signals) already
+  fits this.
+- VDN/QMIX is the most finicky baseline — cuttable if time-constrained,
+  keeping Independent PPO, Graph-Attention, and the demand-gated method
+  as the three core comparisons.
+- Frontend scope: map + method toggle + metrics dashboard are essential;
+  incident injection and the attention overlay are "if time allows."
+
+## Decision log
+
+- **2026-12-06:** confirmed as the project to build (not swapped for
+  something else). Frontend ambition: build the real-core (Phases 0–4)
+  without compromise first; keep the frontend clean/simple initially;
+  invest in making it "look like a deployed product" only after the ML
+  core works, to avoid scope inflation displacing the research substance
+  that actually matters for interviews.

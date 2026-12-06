@@ -1,0 +1,29 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.egg-info/
+
+# SUMO outputs (network/demand files ARE tracked for reproducibility —
+# OSM extraction requires a live Overpass API call)
+*.sumocfg.bak
+
+# Training artifacts
+training/logs/*
+!training/logs/.gitkeep
+*.pt
+*.pth
+wandb/
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.env
+
+# Backend
+backend/.env
+*.db
+
+# OS
+.DS_Store
+Thumbs.db

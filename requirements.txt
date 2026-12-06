@@ -1,0 +1,12 @@
+eclipse-sumo
+traci
+sumolib
+osmnx
+networkx
+numpy
+gymnasium
+torch
+torch-geometric
+stable-baselines3
+wandb
+matplotlib
