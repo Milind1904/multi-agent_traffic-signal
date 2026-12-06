@@ -1,0 +1,12 @@
+{
+  "_comment": "Incident-day scenario: 2x the demand of normal_day (1800 vs 900 vehicles over the same 30-minute window) plus a mid-episode road closure. Used only for evaluation/robustness testing -- agents are trained on normal_day and never see this regime, per the project plan's generalization-gap ablation.",
+  "route_file": "simulation/demand/incident_day.rou.xml",
+  "closures": [
+    {
+      "edge_id": "27227507#6",
+      "start_s": 600,
+      "end_s": 1200,
+      "_note": "185m, 2-lane incoming approach to cluster_12896290428_12896290429_13373931596_13373931597; closed for a 10-minute window in the middle of the episode."
+    }
+  ]
+}

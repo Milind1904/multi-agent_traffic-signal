@@ -5,18 +5,31 @@ Training one RL agent per traffic intersection to control signal timing on a
 communication layer between neighboring agents, gated by real-time
 congestion pressure.
 
-## Status: Phase 0 complete
+## Status: Phase 1 complete
 
 - SUMO 1.29 (via `eclipse-sumo` pip package), OSMnx, PyTorch, PyTorch
   Geometric and Stable-Baselines3 installed in `.venv`.
-- Real road network extracted from OpenStreetMap: a sub-district of
-  Indiranagar, Bengaluru (`simulation/network/indiranagar.net.xml`),
-  18 signalized intersections, 286 junctions total.
-- 30-minute random demand generated (`simulation/demand/normal_day.rou.xml`,
-  900 vehicles).
-- Sanity check (`evaluation/run_eval.py`) steps the network through SUMO via
-  TraCI with its default (actuated) signal logic and reports network-wide
-  queue/throughput stats, confirming the full pipeline works end to end.
+- Real road network extracted from OpenStreetMap: Indiranagar / CMH Road,
+  Bengaluru (`simulation/network/indiranagar.net.xml`). 23 signalized
+  junctions total; 5 have genuine multi-phase (NS/EW-conflicting) signal
+  programs and are the MARL agent set
+  (`simulation/network/controlled_agents.json`) -- see
+  `docs/PROJECT_PLAN.md`'s decision log for why the other 18 are left
+  uncontrolled.
+- Two demand regimes, each a 30-minute window: `normal_day` (900
+  vehicles) and `incident_day` (1800 vehicles -- a 2x surge -- plus a
+  10-minute closure of a real incoming edge at one intersection).
+- `simulation/sumo_env.py`: a multi-agent, Gym-style wrapper
+  (`TrafficMARLEnv`) around SUMO/TraCI. One agent per controlled
+  intersection; each step it returns per-agent observations (incoming
+  queue lengths, current phase, time-in-phase), accepts per-agent phase
+  actions (with automatic yellow-clearance and a minimum green time),
+  and returns the PressLight-style pressure reward. Supports injecting
+  road closures mid-episode.
+- Sanity checks: `evaluation/run_eval.py` (default signal logic, Phase 0)
+  and `evaluation/test_env.py` / `test_incident.py` (random actions
+  through the real `TrafficMARLEnv`, normal and incident demand) all run
+  end to end without errors.
 
 ## Setup
 

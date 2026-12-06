@@ -142,9 +142,9 @@ Total realistic timeline: ~10–14 weeks part-time.
 
 - SUMO/TraCI complexity: prototype on SUMO's example networks first if
   real-network import is painful, then port.
-- Training time: start with a smaller sub-network (10–15 intersections)
-  before scaling; the current Indiranagar extract (18 signals) already
-  fits this.
+- Training time: start with a smaller sub-network before scaling; the
+  current Indiranagar extract (23 signalized junctions, 5 of them
+  genuinely multi-phase — see decision log) fits this.
 - VDN/QMIX is the most finicky baseline — cuttable if time-constrained,
   keeping Independent PPO, Graph-Attention, and the demand-gated method
   as the three core comparisons.
@@ -159,3 +159,22 @@ Total realistic timeline: ~10–14 weeks part-time.
   invest in making it "look like a deployed product" only after the ML
   core works, to avoid scope inflation displacing the research substance
   that actually matters for interviews.
+- **2026-12-06 (Phase 1 start):** inspecting the Phase-0 network's
+  `tlLogic` definitions showed most "traffic lights" netconvert extracted
+  from OSM had only one real green phase (pedestrian-crossing-style
+  signals / simple merges) — nothing for an RL agent to decide. Re-pulled
+  a larger OSM area covering Indiranagar's 100 Feet Road and part of CMH
+  Road (public Overpass API was flaky — needed several retries and one
+  mirror attempt before it came through). Used
+  `netconvert --tls.join --tls.join-dist 25 --tls.layout opposites` to
+  force proper NS/EW phase grouping at real crossroads. Result: 23 total
+  signalized junctions, of which **5 have genuine multi-phase (opposing
+  direction) signal programs** — real decision points. The other 18 stay
+  on SUMO's default actuated logic (uncontrolled by our agents) since
+  there is nothing to optimize there. The 5 real intersections, listed in
+  `simulation/network/controlled_agents.json`, are the MARL agent set.
+  This is a smaller agent count than the plan's "10–15" aspiration, but
+  it is an honest reflection of which junctions in this real network
+  actually need adaptive control — a stronger, more defensible framing
+  than forcing artificial decisions onto trivial signals. Can revisit
+  with a larger/different district later if more agents are wanted.

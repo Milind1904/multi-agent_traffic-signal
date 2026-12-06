@@ -1,0 +1,10 @@
+{
+  "_comment": "Of the 23 signalized intersections in indiranagar.net.xml, only these 5 have a genuine multi-phase (NS/EW-conflicting) signal program -- i.e. an actual decision to make. The rest are single-approach/pedestrian-style signals with one green phase and are left on SUMO's default actuated logic (nothing for an RL agent to optimize there). These 5 are the MARL agent set.",
+  "agents": [
+    "cluster_10237998972_11497616783_11497616784_11497616789_#9more",
+    "cluster_11003327957_11003327958_11003327959_11003327960_#2more",
+    "cluster_11497593343_11497593345_355428774",
+    "cluster_11497653010_11497653011_11497653012_11497653013_#7more",
+    "cluster_12896290428_12896290429_13373931596_13373931597"
+  ]
+}
