@@ -41,6 +41,11 @@ from traci.constants import LAST_STEP_VEHICLE_HALTING_NUMBER as HALTING  # noqa:
 VEHICLE_LENGTH_M = 7.0  # ~5m car + 2m gap, for a rough per-lane capacity estimate
 MIN_GREEN_S = 10
 MAX_GREEN_S = 60
+MAX_RED_S = 90  # hard cap: no direction may go unserved longer than this,
+                # regardless of what any agent requests -- standard
+                # real-world phase-failure prevention, and a structural fix
+                # for the starvation pathology observed in Phase 2's
+                # baselines (see docs/PROJECT_PLAN.md decision log)
 SWITCH_PENALTY = 1.0
 
 
@@ -86,6 +91,7 @@ class TrafficSignal:
         self.pending_target_idx = None
         self.yellow_remaining = 0.0
         self.just_switched = False
+        self.since_served = [0.0] * self.num_actions
 
     @property
     def current_state(self) -> str:
@@ -93,14 +99,28 @@ class TrafficSignal:
 
     def request(self, action: int):
         """Record the agent's desired green phase; takes effect once any
-        current transition finishes and min green has elapsed."""
+        current transition finishes and min green has elapsed. The agent's
+        own requested action is what gets logged/trained on even if a
+        safety override below changes what the signal actually does --
+        a well-behaved policy simply never triggers the override."""
         action = int(action) % self.num_actions
         self.just_switched = False
         if self.pending_target_idx is not None:
             return  # already mid-transition, ignore new requests
-        if action != self.current_green_idx and self.time_in_phase >= MIN_GREEN_S:
+
+        override = None
+        for idx, since in enumerate(self.since_served):
+            if idx != self.current_green_idx and since >= MAX_RED_S:
+                override = idx
+                break
+        if override is None and self.time_in_phase >= MAX_GREEN_S:
+            override = action if action != self.current_green_idx else (
+                (self.current_green_idx + 1) % self.num_actions)
+
+        target = override if override is not None else action
+        if target != self.current_green_idx and self.time_in_phase >= MIN_GREEN_S:
             yellow_state = self.yellow_for_green.get(self.current_state)
-            self.pending_target_idx = action
+            self.pending_target_idx = target
             self.yellow_remaining = self.yellow_duration if yellow_state else 0.0
             self.just_switched = True
 
@@ -118,6 +138,8 @@ class TrafficSignal:
             self.time_in_phase = 0.0
         traci.trafficlight.setRedYellowGreenState(self.id, self.current_state)
         self.time_in_phase += seconds
+        for idx in range(self.num_actions):
+            self.since_served[idx] = 0.0 if idx == self.current_green_idx else self.since_served[idx] + seconds
 
 
 class TrafficMARLEnv:
@@ -183,9 +205,14 @@ class TrafficMARLEnv:
             sig.time_in_phase = 0.0
             sig.pending_target_idx = None
             sig.yellow_remaining = 0.0
+            sig.since_served = [0.0] * sig.num_actions
             traci.trafficlight.setRedYellowGreenState(sig.id, sig.current_state)
 
         self._closure_state = {c["edge_id"]: False for c in self.closures}
+
+        self._depart_times = {}
+        self.travel_times = []
+        self.per_agent_halting_history = {aid: [] for aid in self.agent_ids}
 
         return self._observe()
 
@@ -210,6 +237,7 @@ class TrafficMARLEnv:
             self._apply_closures()
             traci.simulationStep()
             self._sim_time += 1.0
+            self._track_metrics()
 
         obs = self._observe()
         rewards = self._rewards()
@@ -219,9 +247,47 @@ class TrafficMARLEnv:
         infos = {agent_id: {} for agent_id in self.agent_ids}
         return obs, rewards, dones, infos
 
+    def _track_metrics(self):
+        t = traci.simulation.getTime()
+        for veh_id in traci.simulation.getDepartedIDList():
+            self._depart_times[veh_id] = t
+        for veh_id in traci.simulation.getArrivedIDList():
+            if veh_id in self._depart_times:
+                self.travel_times.append(t - self._depart_times.pop(veh_id))
+        halts = self.incoming_halts()
+        for aid, v in halts.items():
+            self.per_agent_halting_history[aid].append(v)
+
+    def metrics_summary(self):
+        import numpy as np
+        avg_travel_time = float(np.mean(self.travel_times)) if self.travel_times else float("nan")
+        per_agent_avg_queue = {
+            aid: float(np.mean(v)) if v else 0.0 for aid, v in self.per_agent_halting_history.items()
+        }
+        avg_queue = float(np.mean(list(per_agent_avg_queue.values())))
+        fairness_variance = float(np.var(list(per_agent_avg_queue.values())))
+        throughput = len(self.travel_times) / max(self._sim_time, 1.0)
+        return {
+            "avg_travel_time_s": avg_travel_time,
+            "avg_queue_length": avg_queue,
+            "throughput_veh_per_s": throughput,
+            "fairness_variance": fairness_variance,
+            "vehicles_completed": len(self.travel_times),
+            "per_agent_avg_queue": per_agent_avg_queue,
+        }
+
     def _lane_halts(self):
         results = traci.lane.getAllSubscriptionResults()
         return {lane_id: res.get(HALTING, 0) for lane_id, res in results.items()}
+
+    def incoming_halts(self):
+        """Per-agent sum of halting vehicles on its incoming lanes right now
+        -- for metrics/logging, independent of the reward calculation."""
+        halts = self._lane_halts()
+        return {
+            aid: sum(halts.get(l, 0) for l in sig.unique_in_lanes)
+            for aid, sig in self.signals.items()
+        }
 
     def _observe(self):
         halts = self._lane_halts()

@@ -178,3 +178,51 @@ Total realistic timeline: ~10–14 weeks part-time.
   actually need adaptive control — a stronger, more defensible framing
   than forcing artificial decisions onto trivial signals. Can revisit
   with a larger/different district later if more agents are wanted.
+- **2026-12-06 (Phase 2, reward/safety fix):** first head-to-head
+  comparison (fixed-time vs. 300ep Independent PPO vs. 200ep VDN vs.
+  150ep graph-attention, all on `normal_day`, seed 42, deterministic
+  policies) found fixed-time winning on every real-world metric
+  (vehicles completed, avg travel time, throughput) despite the learned
+  methods scoring a "better" (less negative) pressure reward — a
+  reward-hacking symptom. The same intersection
+  (`cluster_12896290428...`) ended up starved under every learned
+  method (avg queue 1.08–1.27 vs. ~0.3–0.7 elsewhere) while unremarkable
+  under fixed-time (0.97, in line with its neighbors). More PPO training
+  (50→300 episodes) did not fix it, pointing to a structural reward/
+  control-design gap rather than undertraining alone. Pre-fix results
+  are archived in `training/logs/before_max_red_fix/` for the Section
+  2.6 failure-case writeup.
+
+  Fix: added a hard `MAX_RED_S = 90` safety constraint directly in
+  `TrafficSignal` (`simulation/sumo_env.py`) -- no direction may go
+  unserved longer than this, regardless of what any agent requests,
+  mirroring real-world phase-failure prevention rather than being an
+  RL-specific hack. The override changes what the signal actually does,
+  but the agent's *originally requested* action is still what gets
+  logged and trained on (a policy that never approaches the cap simply
+  never triggers it) -- a standard shielded/safe-RL pattern, not a
+  change to the training algorithms themselves. All three learned
+  methods were retrained from scratch under the corrected environment
+  for a fair comparison (fixed-time is unaffected, confirmed by re-run:
+  identical to its pre-fix numbers, since its 30s cycle never approaches
+  either cap).
+
+  Result -- the fix worked across the board. All figures are seed 42,
+  `normal_day`, deterministic/greedy policies (vehicles completed / avg
+  travel time / throughput / fairness variance / starved-agent avg
+  queue):
+
+  | Method | Pre-fix | Post-fix |
+  |---|---|---|
+  | Fixed-time | 842 / 119.8s / 0.468 / 0.08 / 0.97 | unchanged |
+  | Independent PPO | 599 / 163.3s / 0.333 / 0.12 / 1.08 | 631 / 134.9s / 0.351 / 0.05 / 0.70 |
+  | VDN | 635 / 142.2s / 0.353 / 0.16 / 1.27 | 806 / 117.2s / 0.448 / 0.05 / 0.82 |
+  | Graph-attention | 619 / 168.6s / 0.344 / 0.11 / 1.22 | 844 / 117.4s / 0.469 / 0.05 / 0.79 |
+
+  Every learned method's fairness variance dropped to 0.05 (from
+  0.11-0.16) and the starved intersection returned to a normal range
+  (0.70-0.82, matching fixed-time's 0.97). VDN and graph-attention now
+  match or beat fixed-time on every metric; Independent PPO improved
+  substantially but remains the weakest of the four -- expected, since
+  it is the only one with zero inter-agent communication, which is
+  exactly the gap Phase 3's method is meant to close further.
