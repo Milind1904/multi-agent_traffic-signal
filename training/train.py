@@ -43,6 +43,8 @@ def main():
     parser.add_argument("--num-seconds", type=int, default=1800)
     parser.add_argument("--run-name", default=None)
     parser.add_argument("--seed", default="42")
+    parser.add_argument("--comm-k", type=int, default=2,
+                         help="neighbor communication range (k-NN by centroid distance) for graph_attention/demand_gated_gnn")
     args = parser.parse_args()
 
     run_name = args.run_name or f"{args.method}_{args.demand}"
@@ -61,7 +63,7 @@ def main():
         train_vdn(env, agents, episodes=args.episodes, log_path=log_path, save_path=save_path)
     else:
         use_gate = args.method == "demand_gated_gnn"
-        adjacency = build_adjacency(env.net, list(obs.keys()), k=2)
+        adjacency = build_adjacency(env.net, list(obs.keys()), k=args.comm_k)
         agents = SharedGraphPPOAgents(obs_dims, num_actions, adjacency, use_demand_gate=use_gate)
         train_graph(env, agents, episodes=args.episodes, log_path=log_path, save_path=save_path)
     print(f"Done. Logs: {log_path}  Checkpoint: {save_path}")

@@ -271,7 +271,7 @@ Total realistic timeline: ~10–14 weeks part-time.
   term, or a potential-based shaping formulation that preserves the
   optimal policy -- out of scope for now.
 
-  Decision: **reverted.** `FAIRNESS_COEF` stays defined in
+  Decision (fairness-term): **reverted.** `FAIRNESS_COEF` stays defined in
   `simulation/sumo_env.py` for future experimentation but is not used in
   the headline results; the pre-fairness-term checkpoints (the same ones
   reported in the Phase 2 table above, under
@@ -286,3 +286,95 @@ Total realistic timeline: ~10–14 weeks part-time.
   which plausibly comes at the cost of not evenly spreading relief when
   multiple intersections compete for the same communication bandwidth
   during a shared incident -- rather than a bug to patch away.
+
+- **2026-12-09 (Phase 4, full evaluation matrix):** ran all 5 methods
+  (fixed-time, independent PPO, VDN, graph-attention, demand-gated-GNN,
+  each using the canonical checkpoints from the Phase 2/3 entries above)
+  x both demand regimes x 3 seeds (42, 7, 123) -- the full Section 2.4
+  grid, 30 runs. Figures below are the 3-seed average (vehicles
+  completed / avg travel time / throughput / fairness variance):
+
+  | Method | normal_day | incident_day |
+  |---|---|---|
+  | Fixed-time | 764 / 130.6s / 0.425 / 0.09 | 1604 / 160.3s / 0.891 / **1.91** |
+  | Independent PPO | 635 / 145.7s / 0.353 / 0.05 | 1631 / 168.3s / 0.906 / 0.11 |
+  | VDN | 756 / 131.8s / 0.420 / 0.06 | 1632 / 178.3s / 0.907 / **2.02** |
+  | Graph-attention | 832 / 117.0s / 0.462 / 0.05 | 1609 / 169.1s / 0.894 / 0.10 |
+  | Demand-gated-GNN | 694 / 137.0s / 0.386 / 0.04 | 1606 / 163.2s / 0.892 / 0.13 |
+
+  Two honest findings came out of widening to 3 seeds that weren't
+  visible in the single-seed Phase 2 comparison:
+
+  1. **Tail-risk fairness blowups, not evenly distributed across
+     methods.** Fixed-time's fairness variance on `incident_day` is
+     fine at seeds 7/123 (0.50, 0.37) but spikes to 4.87 at seed 42,
+     because the closure-adjacent intersection's queue hits 6.57 that
+     run. VDN does the same at seed 7 specifically (variance 5.54,
+     closure queue 6.79), while its other two seeds are normal
+     (0.33, 0.20). Independent PPO, graph-attention, and
+     demand-gated-GNN never show this -- their worst per-seed fairness
+     variance over all 3 seeds stays under 0.17. So the real Phase 4
+     finding isn't "communication beats no communication" (PPO has none
+     and is still stable); it's that fixed-time and VDN both have an
+     occasional, seed-dependent failure mode where the closure-adjacent
+     signal gets left to rot, while PPO/graph-attention/gated do not hit
+     it in this sample. This is this project's Section 2.6 headline
+     honest failure-case finding: a single seed's "fairness variance
+     0.05" from the Phase 2 table was not representative of worst-case
+     behavior -- multi-seed evaluation was necessary to catch it, and a
+     production deployment of fixed-time or VDN-style control should
+     not treat one good run as proof the closure-adjacent intersection
+     is safe.
+  2. **The demand-gated model is the least seed-stable on `normal_day`.**
+     At seed 42 it completes 822 vehicles (117.2s); at seeds 7 and 123
+     it drops to 633 and 628 (142.3s, 151.5s) -- close to independent
+     PPO's level, well below the ungated graph-attention baseline's
+     787-844 range across the same 3 seeds. The gate was trained and
+     tuned only at seed 42, and the mechanism (reweighting attention by
+     a live pressure delta) appears more sensitive to exactly how
+     SUMO's stochastic driver behavior plays out than the static-weight
+     ungated version is. This is a second honest limitation worth
+     naming: the gate's benefit (shown consistently on `incident_day`
+     across seeds) does not clearly carry over to steady-state
+     `normal_day` traffic, where it is not statistically a clear win
+     over plain graph-attention and is sometimes noticeably worse.
+
+- **2026-12-09 (Phase 4, neighbor-fan-in ablation, k=1 vs k=2):** the
+  plan's Section 2.5 ablation is "1-hop vs 2-hop neighbor communication
+  range." The actual architecture (`agents/graph_attention.py`) is a
+  single-layer GAT with no multi-hop message passing, so there is no
+  literal 2-hop propagation to ablate -- what's tested here is each
+  agent's neighbor *fan-in* in the k-NN adjacency graph (`k=1`: only the
+  single nearest other agent; `k=2`, the value used everywhere else in
+  this project: the two nearest). Added a `--comm-k` flag to
+  `training/train.py` and `evaluation/run_policy.py` and retrained both
+  graph-attention and demand-gated-GNN from scratch at `k=1` (150
+  episodes each, seed 42, same reward as the canonical Phase 2/3
+  checkpoints -- `FAIRNESS_COEF=0`).
+
+  | Scenario | Metric | k=2 (canonical) | k=1 |
+  |---|---|---|---|
+  | normal_day, graph-attention (seed 42 only) | veh / travel / fairness | 844 / 117.4s / 0.05 | **619** / **149.4s** / 0.05 |
+  | normal_day, demand-gated-GNN (seed 42 only) | veh / travel / fairness | 822 / 117.2s / 0.04 | 827 / 116.4s / 0.05 |
+  | incident_day, graph-attention (3-seed avg) | veh / travel / fairness | 1609 / 169.1s / 0.10 | 1607 / 168.4s / 0.08 |
+  | incident_day, demand-gated-GNN (3-seed avg) | veh / travel / fairness | 1606 / 163.2s / 0.13 | 1608 / 160.6s / 0.09 |
+
+  Finding: narrowing communication from 2 neighbors to 1 **made almost
+  no difference on `incident_day` for either method** (both metrics
+  within noise of the k=2 numbers, if anything marginally better at
+  k=1) -- but it **badly hurt plain graph-attention on `normal_day`**
+  (844->619 vehicles, 117s->149s), while leaving demand-gated-GNN
+  essentially unchanged (822->827). Two readings, and the honest caveat
+  that distinguishes them: only one training seed was used per
+  configuration here (unlike the 3-seed incident_day comparison above),
+  so part of the 844->619 gap could be ordinary PPO training variance
+  rather than a real k=1-vs-k=2 effect -- this would need repeat
+  training seeds to fully confirm. Taking the result at face value:
+  plain graph-attention's calm-traffic performance benefits from seeing
+  2 neighbors rather than 1, but the demand-gating mechanism itself
+  seems to make the model robust to *how many* neighbors it has, not
+  just *which* ones it should listen to harder -- plausibly because the
+  gate already down-weights a neighbor that isn't currently relevant,
+  so a narrower neighbor list costs the gated model less information
+  than it costs the ungated one, which has no such filter and relies
+  more on raw neighbor count for signal.

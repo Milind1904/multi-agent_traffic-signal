@@ -41,6 +41,8 @@ def main():
     parser.add_argument("--delta-time", type=int, default=5)
     parser.add_argument("--num-seconds", type=int, default=1800)
     parser.add_argument("--seed", default="42")
+    parser.add_argument("--comm-k", type=int, default=2,
+                         help="neighbor communication range (k-NN by centroid distance) for graph_attention/demand_gated_gnn")
     args = parser.parse_args()
 
     env = build_env(args.demand, args.delta_time, args.num_seconds, args.seed)
@@ -61,7 +63,7 @@ def main():
             policy.load(args.checkpoint)
     else:
         obs_dims = {aid: o.shape[0] for aid, o in obs.items()}
-        adjacency = build_adjacency(env.net, list(obs.keys()), k=2)
+        adjacency = build_adjacency(env.net, list(obs.keys()), k=args.comm_k)
         use_gate = args.method == "demand_gated_gnn"
         policy = SharedGraphPPOAgents(obs_dims, num_actions, adjacency, use_demand_gate=use_gate)
         if args.checkpoint:
