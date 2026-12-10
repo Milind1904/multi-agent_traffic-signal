@@ -125,7 +125,8 @@ W&B tracking
   gating on top of the graph-attention baseline, trained under identical
   conditions.
 - **Phase 4 — Evaluation & ablations:** all 5 methods × both demand
-  regimes × all 5 metrics; ablation set; failure-case write-up.
+  regimes × all 5 metrics; ablation set; failure-case write-up. ✅ done
+  — see decision log and `README.md`'s Results section.
 - **Phase 5 — Backend:** FastAPI service, checkpoint loading, live
   TraCI streaming via WebSocket, auth + Postgres, REST control endpoints.
 - **Phase 6 — Frontend:** live map, method toggle, incident injector,
@@ -378,3 +379,37 @@ Total realistic timeline: ~10–14 weeks part-time.
   so a narrower neighbor list costs the gated model less information
   than it costs the ungated one, which has no such filter and relies
   more on raw neighbor count for signal.
+
+- **2026-12-10 (Phase 4 wrap-up):** Phase 4 is done. Summary of what's
+  canonical and where, so a later phase doesn't have to re-derive it
+  from the entries above:
+  - **Canonical checkpoints** (k=2 neighbor fan-in, `FAIRNESS_COEF=0`,
+    seed 42 training): `training/logs/{independent_ppo,vdn,
+    graph_attention,demand_gated_gnn}_normal_day.pt`. These are what
+    the Results table in `README.md` and any future backend/demo should
+    load.
+  - **Archived, non-canonical, for the record only:**
+    `training/logs/before_max_red_fix/` (pre-Phase-2-fix, starved
+    policies), `training/logs/before_fairness_term/` (identical to the
+    canonical checkpoints -- kept as the explicit "before" snapshot),
+    `training/logs/fairness_term_experiment/` (the reverted
+    fairness-penalty checkpoints), `training/logs/*_k1.pt` (the 1-vs-2
+    neighbor-fan-in ablation checkpoints, k=1).
+  - **Full raw numbers** for the 30-run evaluation grid and the k=1
+    ablation's 8 runs: `training/logs/phase4_eval_grid.txt` and
+    `training/logs/phase4_k1_eval.txt`.
+  - **Reusable scripts:** `scripts/phase4_eval_grid.sh` (full 5-method
+    x 2-demand x 3-seed sweep), `scripts/phase4_k1_train.sh` /
+    `phase4_k1_eval.sh` (k=1 ablation). Re-run any of these against a
+    newly trained checkpoint set to reproduce or extend the matrix.
+  - **Not done / explicitly out of scope for now:** a true multi-hop
+    (2-layer) graph-attention variant (the "1-hop vs 2-hop" ablation
+    used neighbor fan-in as a documented proxy instead, see above); a
+    fairness-aware reward that actually works (the naive global
+    variance penalty was tried and reverted); repeat *training* seeds
+    for statistical significance on the k=1-vs-k=2 training-variance
+    question raised above.
+
+  Next: Phase 5 (FastAPI backend serving these checkpoints over
+  TraCI/WebSocket) and Phase 6 (frontend), per the phased build plan in
+  Section 5 above.
