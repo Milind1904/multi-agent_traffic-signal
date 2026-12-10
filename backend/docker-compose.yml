@@ -1,0 +1,30 @@
+# Provisions Postgres for the run-history store the project plan calls
+# for. NOT verified in this environment (no Docker installed on the
+# dev machine this was built on) -- `docker compose up` and sanity
+# check the backend container before depending on it.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: traffic
+      POSTGRES_PASSWORD: traffic
+      POSTGRES_DB: traffic_marl
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+
+  backend:
+    build:
+      context: ..
+      dockerfile: backend/Dockerfile
+    depends_on:
+      - postgres
+    environment:
+      DATABASE_URL: postgresql://traffic:traffic@postgres:5432/traffic_marl
+      SECRET_KEY: change-this-to-a-random-string-in-production
+    ports:
+      - "8000:8000"
+
+volumes:
+  pg_data:

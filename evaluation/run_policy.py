@@ -32,6 +32,44 @@ def build_env(demand: str, delta_time: int, num_seconds: int, sumo_seed: str):
                            num_seconds=num_seconds, closures=closures, sumo_seed=sumo_seed)
 
 
+def build_policy(method: str, env, obs: dict, checkpoint: str = None, comm_k: int = 2):
+    """Construct and (optionally) load the policy for `method` against an
+    already-`reset()` env/obs, shared by the CLI runner and the backend's
+    simulation worker so the two never drift out of sync."""
+    num_actions = {aid: env.signals[aid].num_actions for aid in obs}
+    if method == "fixed_time":
+        return FixedTimeAgents(num_actions)
+    if method == "independent_ppo":
+        obs_dims = {aid: o.shape[0] for aid, o in obs.items()}
+        policy = IndependentPPOAgents(obs_dims, num_actions)
+        if checkpoint:
+            policy.load(checkpoint)
+        return policy
+    if method == "vdn":
+        obs_dims = {aid: o.shape[0] for aid, o in obs.items()}
+        policy = VDNAgents(obs_dims, num_actions)
+        if checkpoint:
+            policy.load(checkpoint)
+        return policy
+    obs_dims = {aid: o.shape[0] for aid, o in obs.items()}
+    adjacency = build_adjacency(env.net, list(obs.keys()), k=comm_k)
+    use_gate = method == "demand_gated_gnn"
+    policy = SharedGraphPPOAgents(obs_dims, num_actions, adjacency, use_demand_gate=use_gate)
+    if checkpoint:
+        policy.load(checkpoint)
+    return policy
+
+
+def act(method: str, policy, obs: dict, sim_time: float = 0.0):
+    """Deterministic/greedy action selection, uniform across methods."""
+    if method == "fixed_time":
+        return policy.act(obs, sim_time)
+    if method == "vdn":
+        return policy.act(obs, epsilon=0.0)
+    actions, _, _ = policy.act(obs, deterministic=True)
+    return actions
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--method", required=True,
@@ -47,39 +85,12 @@ def main():
 
     env = build_env(args.demand, args.delta_time, args.num_seconds, args.seed)
     obs = env.reset()
-    num_actions = {aid: env.signals[aid].num_actions for aid in obs}
-
-    if args.method == "fixed_time":
-        policy = FixedTimeAgents(num_actions)
-    elif args.method == "independent_ppo":
-        obs_dims = {aid: o.shape[0] for aid, o in obs.items()}
-        policy = IndependentPPOAgents(obs_dims, num_actions)
-        if args.checkpoint:
-            policy.load(args.checkpoint)
-    elif args.method == "vdn":
-        obs_dims = {aid: o.shape[0] for aid, o in obs.items()}
-        policy = VDNAgents(obs_dims, num_actions)
-        if args.checkpoint:
-            policy.load(args.checkpoint)
-    else:
-        obs_dims = {aid: o.shape[0] for aid, o in obs.items()}
-        adjacency = build_adjacency(env.net, list(obs.keys()), k=args.comm_k)
-        use_gate = args.method == "demand_gated_gnn"
-        policy = SharedGraphPPOAgents(obs_dims, num_actions, adjacency, use_demand_gate=use_gate)
-        if args.checkpoint:
-            policy.load(args.checkpoint)
+    policy = build_policy(args.method, env, obs, args.checkpoint, args.comm_k)
 
     done = False
     total_reward = 0.0
     while not done:
-        if args.method == "fixed_time":
-            actions = policy.act(obs, env._sim_time)
-        elif args.method == "independent_ppo":
-            actions, _, _ = policy.act(obs, deterministic=True)
-        elif args.method == "vdn":
-            actions = policy.act(obs, epsilon=0.0)
-        else:
-            actions, _, _ = policy.act(obs, deterministic=True)
+        actions = act(args.method, policy, obs, env._sim_time)
         obs, rewards, dones, infos = env.step(actions)
         total_reward += sum(rewards.values())
         done = dones["__all__"]
